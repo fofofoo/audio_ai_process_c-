@@ -6,6 +6,31 @@ ASR 结果与 `audio_ai_process/python/` 中的 Python 参考实现逐点、逐 
 束搜索与 trie 触发语义移植。工程拆成「采集 + 特征工程」与「模型处理」两个可独立
 构建的 SHARED 库：前者不依赖后者，后者依赖前者，入口只做装配。
 
+**规划扩展（尚未实现）**：本库统一承载**模型推理及其前后处理和模型级测试**——在现有 ASR / KWS
+之外，未来新增 NS 降噪、Silero VAD、声纹（预处理 + embedding）、TTS（sherpa-onnx）的推理封装、
+前后处理与模型级离线测试；会话编排 / LLM / Web 网关等不在本库（见下节「职责边界」）。
+
+## 职责边界（现有与规划新增）
+
+本库是**模型推理与前后处理库**：只负责「输入 → 模型推理 → 输出」及其前后的格式 / 状态处理，
+以及模型级测试；不做会话编排、网络服务、数据库或 ROS。
+
+| 类别 | 模块 | 职责 | 状态 |
+| --- | --- | --- | --- |
+| 现有 | `AsrDecoder` / `KwsDecoder` / `KwsContextGraph` | 流式 ASR 与 KWS 的分块编码、搜索、触发判定与文本还原 | 已有 |
+| 现有 | `AsrSession` / `KwsAsrSession` / `BlockWorker` / `text_renderer` | 会话级模型状态、异步管线与文本渲染 | 已有 |
+| 规划新增 | NS 降噪（候选：Online GTCRN / DPDFNet / DFSMN ANS 48k） | 流式 16 kHz 等长降噪的推理封装与前后处理（STFT / 状态张量 / 重采样 / 延迟上报 / `reset`） | 待实现，模型阶段 0 定稿 |
+| 规划新增 | VAD（暂定 Silero VAD v5.1） | 512 样本窗推理、状态维护与 0/1/2/3 事件（含深 / 浅两级静音判端） | 待实现 |
+| 规划新增 | 声纹 | 去直流 + 有界线性归一化等预处理 + embedding 推理 | 待实现，模型阶段 0 定稿 |
+| 规划新增 | TTS（sherpa-onnx 离线 TTS） | 文本前端 + 推理 → PCM / WAV | 待实现，阶段 3 |
+| 规划新增 | 模型级测试 | NS / VAD / 声纹 / TTS 的离线 A/B、精度 / RTF / 延迟自检与回放测试（脚本放 `audio_ai_process/tools/`） | 随对应模块落地 |
+
+边界：
+
+- **本库负责**：模型加载与推理、推理前后的预处理 / 后处理、跨块状态与 `reset()`、模型级离线测试与 A/B；模型权重仍放 `weight/`，ONNX Runtime / sherpa-onnx 等推理依赖由本库承担。
+- **本库不负责**：候选 / 端点检测（会话级状态机）、声纹用户库与门控、多轮 / 单轮会话状态机、LLM（Ollama）、对话 / 长期记忆、Web / SSE 网关与 ROS 节点；这些属于新工程 `zl_audio_interaction_robot`（见 `ref/README.md`）。
+- 现有 KWS / ASR 接口保持不变；新增模块沿用同一套库风格（`include/` 平铺、`src/` 实现、状态类提供 `reset()`、ORT 缺失时对应目标自动跳过）。
+
 ## 实机验证结论
 
 - **四级解耦**：解码器（单帧前向）→ session（全量模型输入输出与 token 管理）→

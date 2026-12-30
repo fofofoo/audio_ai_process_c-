@@ -28,6 +28,15 @@
 # ===== 本机维护说明，不入库 =====
 /CLAUDE.md
 
+# ===== 本地工具配置，不入库 =====
+/.claude/
+
+# ===== 参考项目源码（只读外部资料，不入库；调研文档保留入库） =====
+/ref/x2-interaction-robot-main/
+/ref/LocalAI-5.3.1/
+/ref/sherpa-onnx-master/
+/ref/robot_api_gateway/
+
 # ===== 离线资源，不入库 =====
 # 模型权重与预编译 ORT 库体积大、按平台/模型分发；
 # 3rd/onnxruntime/README.md 保留入库，说明安装与接入方式。
