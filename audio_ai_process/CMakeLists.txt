@@ -3,7 +3,9 @@
 #
 #  职责：
 #    lib_audio_ai_process.so  三模型 ORT 推理、贪心 / 束搜索解码、关键词前缀树、
-#                            双模式 session 编排、中文文本渲染
+#                            双模式 session 编排、中文文本渲染；
+#                            以及 Denoise / Vad / Voiceprint / Tts 四个模型接口
+#                            （M0 为直通 / 占位实现，模型阶段逐个接入）
 #
 #  依赖方向：
 #    本库依赖 hk_mic_client（特征类型与公共头，链接其安装产物），
@@ -105,12 +107,16 @@ endif()
 #  一、库：ASR / KWS 模型处理
 # =====================================================================
 add_library(audio_ai_process SHARED
-    src/asr_decode.cpp
-    src/asr_session.cpp
-    src/kws_asr_session.cpp
-    src/kws_decode.cpp
-    src/kws_context_graph.cpp
-    src/text_renderer.cpp
+    src/asr/asr_decode.cpp
+    src/asr/asr_session.cpp
+    src/kws/kws_asr_session.cpp
+    src/kws/kws_decode.cpp
+    src/kws/kws_context_graph.cpp
+    src/common/text_renderer.cpp
+    src/denoise/denoise.cpp
+    src/vad/vad.cpp
+    src/voiceprint/voiceprint.cpp
+    src/tts/tts.cpp
 )
 
 # 输出 build/lib/lib_audio_ai_process.so（target 名保持 audio_ai_process，链接方不用改）
@@ -121,11 +127,23 @@ set_target_properties(audio_ai_process PROPERTIES
     INSTALL_RPATH "$ORIGIN"
 )
 
-# 公共头文件平铺在 include/，使用方直接 #include "xxx.h"；
+# 公共头按功能放在 include/<功能>/ 子目录，安装时仍平铺到同一 include 目录；
+# 编译期把所有子目录加入 include 路径，源码与头文件继续使用平铺 #include "xxx.h"。
+set(AIP_INCLUDE_SUBDIRS
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/asr"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/common"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/denoise"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/kws"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/tts"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/vad"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/voiceprint"
+)
+
 # 公共头 asr_decode.h / kws_decode.h 需要 audio_preprocess.h 的特征类型，
 # 因此 hk_mic_client 的 include 路径与库都作为 PUBLIC 依赖传递下去。
 target_include_directories(audio_ai_process PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    ${AIP_INCLUDE_SUBDIRS}
     ${ORT_INCLUDE_DIR}
     ${OpenCV_INCLUDE_DIRS}
 )
@@ -208,12 +226,16 @@ install(TARGETS audio_ai_process
 )
 
 install(FILES
-    include/asr_decode.h
-    include/asr_session.h
-    include/block_worker.h
-    include/kws_asr_session.h
-    include/kws_context_graph.h
-    include/kws_decode.h
-    include/text_renderer.h
+    include/asr/asr_decode.h
+    include/asr/asr_session.h
+    include/common/block_worker.h
+    include/common/text_renderer.h
+    include/kws/kws_asr_session.h
+    include/kws/kws_context_graph.h
+    include/kws/kws_decode.h
+    include/denoise/denoise.h
+    include/vad/vad.h
+    include/voiceprint/voiceprint.h
+    include/tts/tts.h
     DESTINATION "${INSTALL_ROOT}/include"
 )

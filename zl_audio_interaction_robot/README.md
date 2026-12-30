@@ -1,6 +1,6 @@
 # zl_audio_interaction_robot
 
-面向海康拾音器单通道输入的**本地轻量语音交互助手**。在保留本仓库现有「采集（`hk_mic_client`）+ 前端 + KWS/ASR 模型部署（`audio_ai_process`）」的前提下，按 [x2-interaction-robot](../ref/x2-interaction-robot-详细调研.md) 的会话机制与 [LocalAI 5.3.1](../ref/LocalAI-5.3.1-详细调研.md) 的服务化接口 / 长连接做法，实现「唤醒 → 声纹绑定 → 多轮对话（LLM）→ 逐句 TTS → 浏览器播放 / 打断」的完整闭环。**除 LLM 走外部 Ollama 外，其余全部本地运行。**
+面向海康拾音器单通道输入的**本地轻量语音交互助手**。在保留本仓库现有「采集（`hk_mic_client`）+ 前端 + KWS/ASR 模型部署（`audio_ai_process`）」的前提下，按 [x2-interaction-robot](../ref/x2-interaction-robot-详细调研.md) 的会话机制与 [LocalAI 5.3.1](../ref/LocalAI-5.3.1-详细调研.md) 的服务化接口 / 长连接做法，实现「唤醒 → 声纹绑定 → 多轮对话（LLM）→ 逐句 TTS → 浏览器播放回答 / 二次对话打断回答」的完整闭环。**除 LLM 走外部 Ollama 外，其余全部本地运行。**
 
 > **状态**：设计阶段（规划中）。工程目录 `zl_audio_interaction_robot/` 已建，源码待实现；本文为该工程的 README / 设计稿。
 > **参考调研**（仓库 `ref/` 目录）：[x2-interaction-robot-详细调研.md](../ref/x2-interaction-robot-详细调研.md) 记录 x2 的模块、链路、通讯协议、状态机、参数；[LocalAI-5.3.1-详细调研.md](../ref/LocalAI-5.3.1-详细调研.md) 记录 LocalAI 的协议族、通讯链路、SSE / 长连接、可观测性。
@@ -16,7 +16,7 @@
 4. **默认多轮对话、可切单轮**：默认多轮——一次唤醒后 60 s 聆听窗口连续追问（每句回复后重新计满），`thinking` 期新发言作为补充 / 纠正合并，`speaking` 期支持语音打断与唤醒词打断；可配 `single_turn` 回退为一句一唤醒 + 6 s 唤醒人 + 6 s 旁人接管窗口（见「会话级状态机」）。
 5. **播放期打断**：`speaking` 期间 0.6 s 缓冲声纹核验（≥0.35）即打断 LLM/TTS 并通知浏览器停播，把打断内容直接录成下一句；唤醒词打断走声纹门控开新轮；单轮模式只允许唤醒词打断（见「句级候选 / 端点状态机」）。
 6. **LLM 流式与按句 TTS**：通过 HTTP 访问外部 Ollama 的 OpenAI 兼容接口（SSE 流式），按 `。！？；` 切句（首段 ≥12 字、后续 ≥45 字）逐句送本地 sherpa-onnx 离线 TTS 合成 WAV，边生成边合成；过滤 `<think>` 推理段（见「功能矩阵」与「外部服务：Ollama」）。
-7. **Web 观测页与浏览器播放**：同进程 HTTP 网关提供单页页面 + SSE 事件流（状态、partial、最终用户句、声纹、回复增量、`audio_ready` WAV）+ WAV 播放 + 控制接口（`playback_done` 回执、停播、cancel）；SSE 带事件 id 续传与 `resync`（借鉴 LocalAI Chats 事件流，见「Web HTTP 网关」）。
+7. **Web 观测页、浏览器播放回答与二次对话打断回答**：同进程 HTTP 网关提供单页页面 + SSE 事件流（状态、partial、最终用户句、声纹、回复增量、`audio_ready` WAV）+ WAV 播放 + 控制接口（`playback_done` 回执、停播、cancel）；SSE 带事件 id 续传与 `resync`（借鉴 LocalAI Chats 事件流，见「Web HTTP 网关」）。
 8. **对话记忆与长期记忆**：SQLite 持久化对话历史（prompt 取最近 5 轮）、用户称呼与长期记忆；后台线程用 LLM 提取 `{display_name, facts, forget}` JSON 并逐字校验 `evidence`、按保守规则过滤；检索用 Ollama embeddings，接口不可用时降级为姓名 + 关键词匹配（见「对话记忆与长期记忆」）。
 9. **可观测性**：进程内线程安全事件总线 + 最新状态快照；`/healthz`、`/readyz`、`/metrics` 观测端点；逐句诊断落盘（WAV + `events.json`）、延迟指标 JSONL（借鉴 x2 的逐句证据与延迟记录、LocalAI 的健康 / 指标端点）。
 10. **可选 ROS 1 指令话题**：薄桥接节点只发低频事件 `/assistant/command`（句尾结算后的用户文本）与 `/assistant/state`（状态变化），不传 partial / LLM token 流（见「ROS 1 话题」）。
@@ -48,7 +48,7 @@
 | 模块 | 状态 | 一句话职责 |
 |---|---|---|
 | `lib_hk_mic_client.so`（`hk_mic_client/`） | 已有，不改 | 海康音频采集、降采样、G.722.1 解码、LogFBank 前端、语谱图；见 [hk_mic_client/README.md](../hk_mic_client/README.md) |
-| `lib_audio_ai_process.so`（`audio_ai_process/`） | 已有 + 规划扩展 | 现有 `KwsDecoder` / `AsrDecoder` / `KwsContextGraph` / `AsrSession` / `KwsAsrSession` / `BlockWorker` / 文本渲染；**未来新增 NS / VAD / 声纹 / TTS 的推理与前后处理及模型级测试**；见 [audio_ai_process/README.md](../audio_ai_process/README.md) |
+| `lib_audio_ai_process.so`（`audio_ai_process/`） | 已有 + M0 接口冻结 | 现有 `KwsDecoder` / `AsrDecoder` / `KwsContextGraph` / `AsrSession` / `KwsAsrSession` / `BlockWorker` / 文本渲染；已新增并冻结 `Denoise` / `Vad` / `Voiceprint` / `Tts` 四个公共接口（当前直通 / 占位实现，模型阶段逐个接入）；见 [audio_ai_process/README.md](../audio_ai_process/README.md) |
 | `lib_zl_audio_interaction_robot.so`（`zl_audio_interaction_robot/`） | 新建 | 端点 / 候选、声纹用户库与门控、会话状态机、Ollama 客户端、切句、对话 / 长期记忆、事件总线、HTTP / SSE 网关（模型推理统一调 `audio_ai_process`） |
 
 ### 目录结构（规划）
@@ -90,18 +90,21 @@ zl_audio_interaction_robot/
 
 ```
 audio_ai_process/
-  include/ + src/
-    denoise_*                     # NS 前后处理 + 推理封装（GTCRN / DPDFNet / DFSMN 候选；等长 16k、固定延迟、reset）
-    vad_*                         # Silero VAD 前后处理 + 推理封装（512 窗、state、0/1/2/3 状态与深 / 浅两级判端）
-    voiceprint_*                  # 声纹预处理（去直流 + 有界线性归一化）+ embedding 推理
-    tts_*                         # TTS 文本前端 + 离线推理（sherpa-onnx）→ PCM / WAV
-  tools/                          # 模型下载 / 导出脚本与模型级离线 A/B 自检（NS / VAD / 声纹 / TTS：精度、RTF、延迟）
+  include/ + src/ 按功能子目录（安装时公共头仍平铺到 include/）：
+    asr/          asr_decode、asr_session
+    kws/          kws_decode、kws_context_graph、kws_asr_session
+    vad/          vad：冻结接口 Vad（512 窗概率 + 0/1/2/3 状态 + 深 / 浅两级判端；当前能量门限占位）
+    denoise/      denoise：冻结接口 Denoise（等长 16k、固定延迟、reset；当前直通占位）
+    voiceprint/   voiceprint：冻结接口 Voiceprint（去直流 + 有界归一化 → 固定维 embedding；当前 192 维占位）
+    tts/          tts：冻结接口 Tts（文本 → PCM / WAV，采样率可配；当前提示音占位）
+    common/       block_worker.h、text_renderer
+  tools/          # 模型下载 / 导出脚本与模型级离线 A/B 自检（NS / VAD / 声纹 / TTS：精度、RTF、延迟）
 ```
 
 ### 当前状态
 
-- **可直接复用（现有部分不改）**：`hk_mic_client/` 采集与前端库、`audio_ai_process/` 模型处理库（未来在其中新增 NS / VAD / 声纹 / TTS 推理前后处理与测试）、`catkin_ws/src/kws_asr_processor/` 现有 ROS 1 双模式节点。
-- **新建 / 扩展**：`audio_ai_process/` 新增 NS / VAD / 声纹 / TTS 模块与模型级测试；`zl_audio_interaction_robot/` 新建会话编排 / Web 网关等（库 + 可执行 + Web 页）；可选 ROS 1 桥接包（阶段 4）。
+- **可直接复用（现有部分不改）**：`hk_mic_client/` 采集与前端库、`audio_ai_process/` 模型处理库（现有 KWS / ASR 接口不变；四个模型接口已冻结并给出占位实现，模型与模型级测试按阶段补齐）、`catkin_ws/src/kws_asr_processor/` 现有 ROS 1 双模式节点。
+- **新建 / 扩展**：`audio_ai_process/` 按阶段把 NS / VAD / 声纹 / TTS 的占位实现替换为真实模型并补模型级测试；`zl_audio_interaction_robot/` 新建会话编排 / Web 网关等（库 + 可执行 + Web 页）；可选 ROS 1 桥接包（阶段 4）。
 - **离线资源（不入库）**：`weight/silero-vad/silero_vad.onnx`；`weight/ns/<降噪模型>.onnx`（阶段 0 定稿）；`weight/voiceprint/<声纹模型>.onnx`（阶段 0 定稿）；sherpa-onnx 中文 TTS 模型目录（阶段 3 选定）。
 - **运行产物**：WAV 等写 `results/zl_audio_interaction_robot/`；持久化数据库 `data/zl_audio_interaction_robot/assistant.db`（对话 / 声纹 / 长期记忆，后续在 `.gitignore` 加 `/data/`）。
 
@@ -187,9 +190,10 @@ HkSdkAudioClient.get_last_audio()（16 kHz mono int16，现有）
 - **时轴**：所有涉及时间的判定按**样本计数**计算（不读墙钟），离线回放 WAV 也能逐状态复现。
 - **运行约束**：
   - 平台同时支持 x86_64 与 Jetson Orin NX（aarch64，ORT 1.18.0）；
-  - 本地 / 无云端：VAD、降噪、声纹、ASR、KWS、TTS 全部本地运行；**LLM 不在本项目内部署**，通过 Web / HTTP 访问外部 Ollama；
+  - 本地 / 无云端（当前阶段）：VAD、降噪、声纹、ASR、KWS、TTS 全部本地运行；**LLM 不在本项目内部署**，通过 Web / HTTP 访问外部 Ollama；
   - TTS 输出 WAV 文件 + 浏览器播放（不接本地声卡 / 机器人扬声器）；打断 = 服务端通知浏览器停播；
   - 硬件约束（海康单通道、无 ref、无多麦阵列）：**不做 AEC**（无回声参考）、**不做目标说话人分离**（单麦无法分音源）→ x2 的「分离选源 + 声纹」退化为「整段音频直接取声纹」；x2 唤醒后的分离复检 / 拼音选路删减。
+- **云边协同扩展能力（当前不开发，架构预留）**：x2-interaction-robot 本身就是「云端推理 + 本地必要组件（唤醒 / VAD 等）」架构，并参考 LocalAI 的服务化拆分做法；本工程当前按全本地方案落地，但保留模型接口与协议边界（模型推理统一收口在 `audio_ai_process`，编排经接口调用，LLM 等外部能力走标准 HTTP/SSE）。后续向不同算力机型扩展时，可像 x2 一样在本地只保留唤醒、VAD、端点检测等必要组件，把高算力推理（ASR / 声纹 / TTS / LLM 等）切换到云端，或根据任务难度在本地执行与云端执行之间切换，不改上层会话编排与 Web 协议。
 
 ---
 
@@ -495,7 +499,7 @@ x2 的三处声纹门控与用户库机制照搬；模型改本地 ONNX（现有
 - 定期发送 SSE 心跳注释防代理断连；慢订阅者落后时服务端关闭通道，客户端重连补读；
 - 每会话并发 SSE 流上限（建议 8，超出返回 429）。
 
-### 浏览器播放 / 打断握手
+### 浏览器播放回答与二次对话打断回答握手
 
 1. 服务端发 `audio_ready(reply_id, index, url, duration_ms, text)` → 页面 `<audio>` 顺序播放；
 2. 页面在每条回复播放完后 `POST /api/control {"action":"playback_done","reply_id":...}`（服务端以 WAV 时长 + 余量作超时兜底）；

@@ -1,19 +1,24 @@
 /**
  * @file save_audio_wav.cpp
- * @brief 设备端音频录制 demo：启动海康语音转发，录制 10 秒并保存为 wav。
+ * @brief 设备端音频录制 demo：启动海康语音转发，录制固定时长并保存为 wav。
  *
  * 职责边界：
  *   - 只做「配置参数 → 启动客户端 → 等待固定时长 → 停止落盘 → 打印统计」；
  *   - 登录、编码查询、G.722.1 解码、wav 头写入全部由 HkSdkAudioClient 完成；
  *   - 不做重采样、不做语音识别，产出的 wav 供 Python 侧直接读取。
  *
+ * 用法：
+ *   ./save_audio_wav.out                       # 默认时间戳文件名
+ *   ./save_audio_wav.out --name 测试.wav        # 指定输出文件名（落在 results/ 下）
+ *   ./save_audio_wav.out --name /abs/x.wav     # 给绝对路径则按该路径写
+ *
  * 输出位置：
- *   <工程根>/results/hk_audio_<YYYYmmdd_HHMMSS>.wav
- *   文件名带时间戳，重复运行不会覆盖上一段录音；目录不存在时由客户端自动创建。
+ *   <工程根>/results/<--name 指定的文件名>，不指定时为 hk_audio_<YYYYmmdd_HHMMSS>.wav；
+ *   默认文件名带时间戳，重复运行不会覆盖上一段录音；目录不存在时由客户端自动创建。
  *
  * 注意：
  *   - 录的是设备端拾音器音频，不是本机麦克风；
- *   - 设备静音时可能不下发音频包，wav 实际时长可能小于 10 秒墙钟时长，
+ *   - 设备静音时可能不下发音频包，wav 实际时长可能小于墙钟时长，
  *     程序结束时会同时打印墙钟时长与按采样点数折算的音频时长，便于判断。
  */
 
@@ -58,19 +63,36 @@ std::string make_wav_filename() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     // —— 一、录制参数（全部写死在 main，现场需要改时一眼可见）——
-    const int kRecordSeconds = 10;             // 录制时长：墙钟 10 秒
-    const std::string kDeviceIp = "10.168.2.65";  // 音频设备 IP（与可见光 10.168.2.64 不是同一台）
+    const int kRecordSeconds = 30;             // 录制时长：墙钟 30 秒
+    const std::string kDeviceIp = "10.168.2.64";  // 音频设备 IP（现场设备当前分配 .64）
     const int kSdkPort = 8000;                 // HCNetSDK 私有协议端口
     const std::string kUsername = "admin";
     const std::string kPassword = "Password";
     const int kVoiceChannel = 1;               // 语音通道号，本机实测为 1
 
+    // 命令行命名参数：--name <文件名> 指定输出文件名（缺省用时间戳名）。
+    // 相对名落在 <工程根>/results/ 下；绝对路径按原样使用（path / 绝对路径 会整体替换）。
+    std::string output_name;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--name" && i + 1 < argc) {
+            output_name = argv[++i];
+        } else {
+            std::cerr << "[Record] 无效参数: " << arg << "\n用法: " << argv[0]
+                      << " [--name <输出文件名>]" << std::endl;
+            return -1;
+        }
+    }
+    if (output_name.empty()) {
+        output_name = make_wav_filename();
+    }
+
     // —— 二、填写采集配置 ——
-    // 输出路径：<工程根>/results/<时间戳>.wav，客户端内部会转绝对路径并建目录。
+    // 输出路径：<工程根>/results/<output_name>，客户端内部会转绝对路径并建目录。
     const std::filesystem::path output_path =
-        std::filesystem::path(kProjectDir) / "results" / make_wav_filename();
+        std::filesystem::path(kProjectDir) / "results" / output_name;
 
     AudioCaptureConfig config;
     config.ip = kDeviceIp;

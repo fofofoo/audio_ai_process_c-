@@ -6,9 +6,10 @@ ASR 结果与 `audio_ai_process/python/` 中的 Python 参考实现逐点、逐 
 束搜索与 trie 触发语义移植。工程拆成「采集 + 特征工程」与「模型处理」两个可独立
 构建的 SHARED 库：前者不依赖后者，后者依赖前者，入口只做装配。
 
-**规划扩展（尚未实现）**：本库统一承载**模型推理及其前后处理和模型级测试**——在现有 ASR / KWS
-之外，未来新增 NS 降噪、Silero VAD、声纹（预处理 + embedding）、TTS（sherpa-onnx）的推理封装、
-前后处理与模型级离线测试；会话编排 / LLM / Web 网关等不在本库（见下节「职责边界」）。
+**规划扩展（M0 接口已冻结，占位实现已落地）**：本库统一承载**模型推理及其前后处理和模型级测试**——
+在现有 ASR / KWS 之外，新增 `Denoise` / `Vad` / `Voiceprint` / `Tts` 四个公共头与直通 / 占位实现
+（`denoise.h` / `vad.h` / `voiceprint.h` / `tts.h`），模型推理（NS / Silero VAD / 声纹 / sherpa-onnx TTS）
+将在后续阶段逐个替换占位后端；会话编排 / LLM / Web 网关等不在本库（见下节「职责边界」）。
 
 ## 职责边界（现有与规划新增）
 
@@ -19,17 +20,17 @@ ASR 结果与 `audio_ai_process/python/` 中的 Python 参考实现逐点、逐 
 | --- | --- | --- | --- |
 | 现有 | `AsrDecoder` / `KwsDecoder` / `KwsContextGraph` | 流式 ASR 与 KWS 的分块编码、搜索、触发判定与文本还原 | 已有 |
 | 现有 | `AsrSession` / `KwsAsrSession` / `BlockWorker` / `text_renderer` | 会话级模型状态、异步管线与文本渲染 | 已有 |
-| 规划新增 | NS 降噪（候选：Online GTCRN / DPDFNet / DFSMN ANS 48k） | 流式 16 kHz 等长降噪的推理封装与前后处理（STFT / 状态张量 / 重采样 / 延迟上报 / `reset`） | 待实现，模型阶段 0 定稿 |
-| 规划新增 | VAD（暂定 Silero VAD v5.1） | 512 样本窗推理、状态维护与 0/1/2/3 事件（含深 / 浅两级静音判端） | 待实现 |
-| 规划新增 | 声纹 | 去直流 + 有界线性归一化等预处理 + embedding 推理 | 待实现，模型阶段 0 定稿 |
-| 规划新增 | TTS（sherpa-onnx 离线 TTS） | 文本前端 + 推理 → PCM / WAV | 待实现，阶段 3 |
+| 规划新增 | NS 降噪（候选：Online GTCRN / DPDFNet / DFSMN ANS 48k） | 流式 16 kHz 等长降噪的推理封装与前后处理（STFT / 状态张量 / 重采样 / 延迟上报 / `reset`） | 接口已冻结（`denoise.h`）：直通占位实现，`delay_samples()=0`；模型待接入 |
+| 规划新增 | VAD（暂定 Silero VAD v5.1） | 512 样本窗推理、状态维护与 0/1/2/3 事件（含深 / 浅两级静音判端） | 接口已冻结（`vad.h`）：占位后端（能量门限）+ 完整 0/1/2/3 状态机；模型待接入 |
+| 规划新增 | 声纹 | 去直流 + 有界线性归一化等预处理 + embedding 推理 | 接口已冻结（`voiceprint.h`）：预处理已实现 + 192 维占位 embedding；模型待接入 |
+| 规划新增 | TTS（sherpa-onnx 离线 TTS） | 文本前端 + 推理 → PCM / WAV | 接口已冻结（`tts.h`）：440 Hz 提示音占位 + PCM/WAV 写出；模型待接入 |
 | 规划新增 | 模型级测试 | NS / VAD / 声纹 / TTS 的离线 A/B、精度 / RTF / 延迟自检与回放测试（脚本放 `audio_ai_process/tools/`） | 随对应模块落地 |
 
 边界：
 
 - **本库负责**：模型加载与推理、推理前后的预处理 / 后处理、跨块状态与 `reset()`、模型级离线测试与 A/B；模型权重仍放 `weight/`，ONNX Runtime / sherpa-onnx 等推理依赖由本库承担。
 - **本库不负责**：候选 / 端点检测（会话级状态机）、声纹用户库与门控、多轮 / 单轮会话状态机、LLM（Ollama）、对话 / 长期记忆、Web / SSE 网关与 ROS 节点；这些属于新工程 `zl_audio_interaction_robot`（见 `ref/README.md`）。
-- 现有 KWS / ASR 接口保持不变；新增模块沿用同一套库风格（`include/` 平铺、`src/` 实现、状态类提供 `reset()`、ORT 缺失时对应目标自动跳过）。
+- 现有 KWS / ASR 接口保持不变；新增模块沿用同一套库风格（`include/<功能>/` 与 `src/<功能>/` 分子目录存放，安装时公共头仍平铺到同一 `include/` 目录，状态类提供 `reset()`、ORT 缺失时对应目标自动跳过）。
 
 ## 实机验证结论
 
@@ -122,6 +123,11 @@ ASR 结果与 `audio_ai_process/python/` 中的 Python 参考实现逐点、逐 
 
 ## 组成
 
+源码目录按功能分组：`include/{asr,kws,vad,denoise,voiceprint,tts,common}/` 与 `src/` 下同名子目录
+一一对应，入口 `.cpp`（`test_*.cpp`、`load_onnx_model.cpp`）留在工程根，`tools/test_context_graph.cpp`
+在 `tools/`。CMake 把所有 `include/<功能>/` 子目录加入 include 路径，源码保持 `#include "xxx.h"`
+平铺写法；安装时公共头仍平铺到同一 `include/` 目录，外部引用不变。
+
 | 类别 | 路径 | 一句话职责 |
 | --- | --- | --- |
 | 库 | `lib_hk_mic_client.so` | 采集 + 特征工程：登录、语音转发、G.722.1 解码、降采样、wav 录制、LogFBank、语谱图；不依赖 ASR 库 / ORT / FreeType |
@@ -130,14 +136,14 @@ ASR 结果与 `audio_ai_process/python/` 中的 Python 参考实现逐点、逐 
 | 采集源码 | `hk_mic_client/{include,src}/audio_resampler.{h,cpp}` | 整数倍降采样（Kaiser 窗 FIR + 抽取），PCM 32 kHz → 16 kHz；零外部依赖 |
 | 采集源码 | `3rd/hk_sdk/` | 厂商 HCNetSDK 头文件与预编译库（按平台分目录） |
 | 特征源码 | `hk_mic_client/{include,src}/audio_preprocess.{h,cpp}` | 流式 LogFBank 前端：PCM 块 → `(n_frames, n_mels)` 特征 |
-| ASR 源码 | `audio_ai_process/{include,src}/asr_decode.{h,cpp}` | 流式 ASR 解码：三模型推理、贪心搜索、文本还原、跨块状态 |
-| KWS 源码 | `audio_ai_process/{include,src}/kws_decode.{h,cpp}` | 流式关键词唤醒：三模型推理、trie 约束的束搜索、尾随 blank 触发判定、静音软重置 |
-| KWS 源码 | `audio_ai_process/{include,src}/kws_context_graph.{h,cpp}` | 关键词前缀树（trie + fail/output 弧）：逐 token 步进、关键词加分与命中判定；纯标准库，不依赖 ORT |
-| 框架 | `audio_ai_process/include/block_worker.h` | header-only 异步管家：有界队列 + 单消费者线程，满时丢最旧、尾块阻塞不丢、异常捕获与 join |
-| 双模式源码 | `audio_ai_process/{include,src}/asr_session.{h,cpp}` | ASR 外部长期缓存：全量 token、64 token 分段、转写落盘、显示快照 |
-| 双模式源码 | `audio_ai_process/{include,src}/kws_asr_session.{h,cpp}` | 双模式模式机：KWS ↔ ASR 切换、100 帧回填环、10 秒空闲计时、结束语判定、事件与统计 |
+| ASR 源码 | `audio_ai_process/{include,src}/asr/asr_decode.{h,cpp}` | 流式 ASR 解码：三模型推理、贪心搜索、文本还原、跨块状态 |
+| KWS 源码 | `audio_ai_process/{include,src}/kws/kws_decode.{h,cpp}` | 流式关键词唤醒：三模型推理、trie 约束的束搜索、尾随 blank 触发判定、静音软重置 |
+| KWS 源码 | `audio_ai_process/{include,src}/kws/kws_context_graph.{h,cpp}` | 关键词前缀树（trie + fail/output 弧）：逐 token 步进、关键词加分与命中判定；纯标准库，不依赖 ORT |
+| 框架 | `audio_ai_process/include/common/block_worker.h` | header-only 异步管家：有界队列 + 单消费者线程，满时丢最旧、尾块阻塞不丢、异常捕获与 join |
+| 双模式源码 | `audio_ai_process/{include,src}/asr/asr_session.{h,cpp}` | ASR 外部长期缓存：全量 token、64 token 分段、转写落盘、显示快照 |
+| 双模式源码 | `audio_ai_process/{include,src}/kws/kws_asr_session.{h,cpp}` | 双模式模式机：KWS ↔ ASR 切换、100 帧回填环、10 秒空闲计时、结束语判定、事件与统计 |
 | 特征源码 | `hk_mic_client/{include,src}/spectrogram_image.{h,cpp}` | 特征 → BGR 滚动语谱图画布 |
-| ASR 源码 | `audio_ai_process/{include,src}/text_renderer.{h,cpp}` | UTF-8 文本 → BGR 画布（FreeType 渲染中文，可选依赖） |
+| 文本渲染 | `audio_ai_process/{include,src}/common/text_renderer.{h,cpp}` | UTF-8 文本 → BGR 画布（FreeType 渲染中文，可选依赖） |
 | 特征源码 | `hk_mic_client/{include,src}/text_utils.{h,cpp}` | UTF-8 编解码、字符分类、系统路径等小工具 |
 | 入口 | `hk_mic_client/save_audio_wav.cpp` | 录 10 秒设备音频到 `results/` |
 | 入口 | `hk_mic_client/test_spectrogram_cv_mic.cpp` | 设备实时语谱图入口 |
@@ -153,6 +159,10 @@ ASR 结果与 `audio_ai_process/python/` 中的 Python 参考实现逐点、逐 
 | 工具 | `tools/compare_asr.py` | C++ 与 Python ASR 逐 token 比较 |
 | 工具 | `audio_ai_process/tools/test_context_graph.cpp` | KWS 前缀树单测：上游 4 组 gtest 期望值 + phrase/threshold/output 弧字段自检，不需要权重与 ORT |
 | 工具 | `tools/bench_perf.sh` | 性能基准：离线 RTF / 实时处理率、取流与后台解码丢块，CPU 与 CUDA 对比 |
+| 规划接口 | `audio_ai_process/{include,src}/denoise/denoise.{h,cpp}` | `Denoise`：16 kHz 等长降噪、固定延迟上报与 `reset`；M0 直通占位 |
+| 规划接口 | `audio_ai_process/{include,src}/vad/vad.{h,cpp}` | `Vad`：512 样本窗推理、0/1/2/3 状态机与深 / 浅两级判端；M0 能量门限占位 |
+| 规划接口 | `audio_ai_process/{include,src}/voiceprint/voiceprint.{h,cpp}` | `Voiceprint`：线性 PCM 预处理 + 固定维 embedding；M0 192 维单位向量占位 |
+| 规划接口 | `audio_ai_process/{include,src}/tts/tts.{h,cpp}` | `Tts`：文本 → PCM / 16 位 WAV，采样率可配置；M0 正弦提示音占位 |
 | 资源 | `3rd/onnxruntime/` | 项目内托管的 ONNX Runtime；`install/` 不入库，接入方式见 `3rd/onnxruntime/README.md` |
 | 资源 | `weight/` | ASR 模型权重与词表（fp32 / int8 两套），本地放置，不入库 |
 | 资源 | `audio_ai_process/python/` | Python 参考实现（只读基准，不参与 C++ 编译） |
@@ -345,6 +355,27 @@ Worker 只认「块」，不知道块里是特征还是 TTS 请求，也不定�
 | | `snapshot()` / `stats()` | 读模式、最近 128 token 窗口文本、事件与计数（短锁；`last_text` 为一轮全量）/ 收尾统计（`finish()` 后读） |
 | `audio_ai::Utf8TextRenderer` | `init(path, face_index)` / `draw(...)` | 加载字体 / 把 UTF-8 文本画到 BGR 画布；不可用时回退 `cv::putText` |
 | | `draw_tail(..., max_width)` | 从尾部按像素宽度截断后绘制（累积文本滑动显示，中英混排同样准确） |
+| `audio_ai::Denoise` | `process(...)` / `reset()` / `delay_samples()` | 16 kHz float32 等长流式降噪（直通 / 占位，`delay_samples()=0`）；允许原地处理 |
+| `audio_ai::Vad` | `accept_waveform(samples)` / `reset()` / `in_speech()` | 512 样本窗逐窗输出概率与 0/1/2/3 状态（含深 / 浅两级静音判端）；占位后端为能量门限 |
+| `audio_ai::Voiceprint` | `extract(samples, &embedding)` / `embedding_dim()` | 内部做限幅、去直流与有界线性归一化；占位输出 192 维单位常量向量 |
+| `audio_ai::Tts` | `synthesize(text, &audio)` / `synthesize_wav(text, path)` / `write_wav(path, audio)` | 文本 → 单声道 float32 PCM / 16 位 WAV；输出采样率可配置；占位为 440 Hz 提示音 |
+
+### 规划模型接口（M0 已冻结，占位实现）
+
+四个公共头随库安装到 `3rd/zl_3rd/audio_ai_process/include/`，现有 KWS / ASR 接口不变；
+`zl_audio_interaction_robot` 直接按下列契约调用，模型实现阶段只替换内部后端、不改签名：
+
+| 类 / 头文件 | 冻结契约 | M0 占位实现（`is_placeholder() == true`） |
+| --- | --- | --- |
+| `Denoise` / `denoise.h` | `process(input, output, n_samples)` 与 vector 重载：16 kHz float32 等长输出，允许原地；`reset()` 清流状态；`delay_samples()` 上报固定延迟（y[t] 对应 x[t-D]） | 直通拷贝，`delay_samples()=0` |
+| `Vad` / `vad.h` | `accept_waveform(samples)`：任意块长，凑满 `window_size`（默认 512）逐窗输出 `VadEvent{probability, state, end_sample}`，`state` 为 0 静音 / 1 语音开始 / 2 语音持续 / 3 语音结束；`reset()` 清缓冲与计时；阈值与判端时长来自 `VadConfig`（默认 0.07 / 0.015 / 0.01，深 800 ms / 浅 1200 ms），时长按样本计数 | 占位概率：窗内 RMS ≥ 0.003 输出 1.0，否则 0.0；0/1/2/3 状态机为真实实现 |
+| `Voiceprint` / `voiceprint.h` | `extract(samples, &embedding)`：内部完成限幅 [-1,1] → 去直流 → 有界线性归一化（目标 RMS 0.03、增益上限 6、峰值上限 0.8）；空 / 静音 / 纯直流 / NaN 返回 false 并清空输出；成功输出 `embedding_dim()` 个 float | 预处理为真实实现；输出 192 维单位常量向量（任意有效输入余弦恒为 1） |
+| `Tts` / `tts.h` | `synthesize(text, &audio)` → `TtsAudio{sample_rate, samples}`（单声道 float32 [-1,1]）；`synthesize_wav(text, path)` / `write_wav(path, audio)` 写 44 字节 RIFF + 16 位小端单声道 PCM；采样率由 `TtsConfig::sample_rate` 配置（默认 16000，允许 8000~192000）；空 / 纯空白文本返回 false | 440 Hz 正弦提示音（幅度 0.2、首尾 5 ms 淡入淡出），时长 = 非空白码点数 × 200 ms（限制 200~10000 ms）；WAV 写出为真实实现 |
+
+占位阶段约定：四个配置结构都预留模型路径字段（`model_path` / `model_dir`）；为空时直接走占位，
+非空时因模型后端尚未实现，构造时向 stderr 打印一条告警并回退占位，保证新工程带默认配置也能
+编译并跑通状态机；`is_placeholder()` 如实返回 true。非法采样率（Denoise / Vad / Voiceprint 非
+16 kHz，Tts 超出 8000~192000 Hz）或非法参数在构造期抛 `std::invalid_argument`。
 
 ### 模型契约
 
@@ -380,8 +411,8 @@ C++ 侧三个部件：
 
 | 部件 | 路径 | 职责 |
 | --- | --- | --- |
-| `KwsContextGraph` | `audio_ai_process/{include,src}/kws_context_graph.{h,cpp}` | 关键词前缀树：加分、逐 token 步进、命中判定；纯标准库 |
-| `KwsDecoder` | `audio_ai_process/{include,src}/kws_decode.{h,cpp}` | 分块编码、trie 约束的束搜索、触发判定、静音软重置 |
+| `KwsContextGraph` | `audio_ai_process/{include,src}/kws/kws_context_graph.{h,cpp}` | 关键词前缀树：加分、逐 token 步进、命中判定；纯标准库 |
+| `KwsDecoder` | `audio_ai_process/{include,src}/kws/kws_decode.{h,cpp}` | 分块编码、trie 约束的束搜索、触发判定、静音软重置 |
 | `test_wav_kws.out` | `test_wav_kws.cpp` | 离线验收入口：wav → 特征 → 命中事件，不开窗口 |
 
 Python 参考实现在 `audio_ai_process/python/src/kws_decode.py`；C++ 按它的逐帧语义移植，并按
@@ -884,6 +915,7 @@ Session 换成 `KwsAsrSession`：Worker 线程串行喂两个解码器，模式�
 | 两个 ASR 入口 | Jetson 实测 CUDA EP 反而更慢：每块只编码 61 帧，joiner/decoder 逐帧调用，116 个状态张量每次进出一遍 | 实时场景默认用 CPU；开 `--cuda` 前先用 `tools/bench_perf.sh --cuda` 实测 |
 | 两个 ASR 入口 | 已改为 `init()` → 模型加载 → `start()`：开流时主循环已就绪，启动阶段不再丢音频 | Jetson 实测丢块 0；若再出现启动积压，先确认 `start()` 是否被提前调用 |
 | 共享库 | 两个库以 SHARED 构建，Linux 下无需导出宏；ORT / OpenCV 不随安装复制 | Windows 构建需补 `__declspec(dllexport)`；部署机需自备 ORT 与 OpenCV 运行库 |
+| `Denoise` / `Vad` / `Voiceprint` / `Tts` | M0 仅冻结接口与占位实现：Denoise 直通、Vad 能量门限占位、Voiceprint 192 维常量向量、Tts 正弦提示音；模型路径非空时告警回退占位 | 占位音频 / embedding 无真实算法效果，只用于编译与状态机联调；模型阶段替换内部后端 |
 | `weight/`、`3rd/onnxruntime/install/` | 体积大且按模型/平台分发，不入库 | 克隆后需自行放置权重与 ORT 预编译库，否则推理目标无法构建 |
 | `3rd/hk_sdk/` | 厂商预编译库，体积较大且按平台分目录 | 换平台需确认对应目录与运行期依赖完整 |
 

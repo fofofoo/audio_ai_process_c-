@@ -34,8 +34,6 @@ KWS 监听 --命中唤醒词--> ASR 识别
 
 ## 核心音频链路
 
-图中的编号对应后面的逐步说明。实线是音频和特征的流向，右下角那条回线是结果的流向。
-
 ```
 ① 设备 / wav
       │ 16 kHz PCM16
@@ -90,7 +88,6 @@ spectrogram_image.h      block_worker.h   数据入口：管理音频特征输�
                                ▼
                              Decoder      业务核心：接受短期音频特征(480ms),调用各类模型协作，输出文字
                  asr_decode.h / kws_decode.h
-
 ```
 
 采集库只产出 `LogfbankFeatures`，不依赖 ASR 库；并发worker、Session、解码器与快照都在`audio_ai_process` 一侧。设备与 wav 两条数据源在前端汇合，前端输出再分给可视化与管家。

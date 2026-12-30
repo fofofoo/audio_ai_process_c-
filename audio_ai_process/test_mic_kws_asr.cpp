@@ -146,7 +146,7 @@ std::string make_record_path(const std::string& project_dir) {
 int main(int argc, char** argv) {
     // —— 一、参数与命令行 ——
     // 1.1 设备参数：与 test_mic_asr.cpp 保持一致，换设备改这里。
-    const std::string kDeviceIp = "10.168.2.65";  // 音频设备 IP
+    const std::string kDeviceIp = "10.168.2.64";  // 音频设备 IP（现场设备当前分配 .64）
     const int kSdkPort = 8000;                    // HCNetSDK 私有协议端口
     const std::string kUsername = "admin";
     const std::string kPassword = "Password";
